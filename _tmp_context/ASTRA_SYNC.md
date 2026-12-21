@@ -86,3 +86,73 @@
 - 建议先推缩小版切片 1，再接 `packingsolver` 与 Lean 4。
 
 <!-- 后续轮次请按第 3 节模板直接追加在此行下方 -->
+
+---
+
+## Round 2 产出（2026-12-21 ｜ Agent: Astra ｜ 已入库并经 Antigravity 交叉复核）
+
+> 核实范围：`co-orx@6c7f8f7`、`boxpack-harness@c739eca`、`packingsolver@0e91b21`。新增接口均为设计草案，尚未实测。
+
+### 核心决策与精确契约
+
+- **T2.1 违规见证 JSON**：采用「强制三层堆叠 + 同规格不得同车」作为下一轮探索性 fixture。
+  - 限两辆 T，内尺寸 50×50×153 cm，δ=3，载重 500 kg；六件货物均为边长 50 cm 的立方体。
+  - O、P 为定向件各 10 kg；S 两件标准件各 60 kg；A 标准件 60 kg；F 易碎件 40 kg。
+  - 旧解自底向上 O/S/S、P/A/F；新规则每车每个 name 至多一件。
+  - 交换两车中层 S、A，得到 O/A/S、P/S/F。α=0.8，C8 中心 (25,25)，F 全贴标准件；底件链压分别为 480、400 kg/m²（手算预期，已复核正确，待代码实测）。
+  - 独立 Verifier 新增输出契约：
+    `{"spec_sha256":"…","candidate_sha256":"…","complete":true,"ok":false,"violation_witness":[{"rule":"UNIQUE_NAME","truck_id":1,"serials":["S-000","S-001"],"actual":2,"op":"<=","limit":1}]}`
+  - `complete` 表示检查无截断；`serials` 首项为主体，其余为关联件。比例/压力使用数值，C8 使用点和矩形；按车、规则、主体稳定排序。
+  - 在约束判断处分发结构化记录，不反向解析中文报错。摘要不符、核验异常直接隔离。
+  - 四级判定：① `complete && ok && 空见证` → 直接复用布局按新价格重算 Pareto；② 全部 `rule` 有已登记配置映射（如 C7→禁旋转）→ 改配置重跑一次（`UNIQUE_NAME` 不映射车厢尺寸）；③ 无配置映射或重跑失败，且全部违规有修补算子、移动件及上层依赖闭包 ≤ 4 件 → 按 serial 顺序试至多 8 个交换/重插候选，每次全量复核；④ 否则触发对应适配逻辑重写，不据此宣称无解。
+
+- **T2.2 统一解 Schema 与 `packingsolver` 接口**：新增独立候选格式 v2，不直接修改既有 `solution_io` v1。
+  - 最小 JSON（单件片段）：
+    `{"v":2,"coordinate_system":"internal","fleet":[{"truck_id":1,"truck_type":"T","boxes":[{"serial":"S-000","x":0,"y":0,"z":50,"r":1}]}]}`
+  - 内部坐标固定左前下、cm、kg；禁止空车，`truck_id` 从 1 连续编号，车型数量另验。
+  - 以 `serial` 从可信目录恢复 `name/kind/weight`；定向件仅允许 `XYZ`。
+  - **【Antigravity 复核强制纠偏 — 姿态编号表】**：Astra 原草案写为 `r=1..6 → XYZ/YXZ/ZYX/YZX/XZY/ZXY`，与导师论文 3.1.2 节原文冲突。**正式编码统一以论文 3.1.2 节为准**：`1=XYZ(长,宽,高)`、`2=YXZ(宽,长,高)`、`3=XZY(长,高,宽)`、`4=ZXY(高,长,宽)`、`5=YZX(宽,高,长)`、`6=ZYX(高,宽,长)`；解析 `packingsolver` 的字母 `ROTATION` 字符串时直接按字母串查表映射到上述论文编号。
+  - 使用 `solution_io` v1 时仅在 I/O 边界反射 x/y，禁止二次反射。
+  - `packingsolver` 两种 CSV 公共列：`TYPE,ID,COPIES,BIN,X,Y,Z,LX,LY,LZ,ROTATION`；`boxstacks` 另有 `STACK,GROUP_ID`。
+  - `BIN.ID`→车型、`ITEM.ID`→货型；整车模式仅按 `BIN.COPIES` 展开一次，核对 `ITEM.COPIES` 一致，`STACK` 行不生成货物；`ITEM.X/Y/Z` 直接作放置坐标不重复累加栈高；校验 `LX/LY/LZ`；缺件、重复、未知身份拒收。
+  - 易失效三组：A1/C5/C6 支撑及易碎；C7/C8 定向姿态及上件重心；C9 链式承压。
+  - 新增 `repair(candidate, witnesses, spec, budget) -> Candidate | None`（移顶/换底、回正居中、重件下移，`None` 表示丢弃）。
+  - 宿主显式调用 `check_fleet(fleet, truck_catalog, catalog, level=4, support_ratio=0.8, pressure_model="chain_area_v1", require_complete=True)` 并执行新增规则；δ 非 3 前先贯通参数。仅核验通过后由宿主附 `objectives:{N,C}`（精确有理数归档，仅同 Spec 内非支配筛选）。
+
+- **T2.3 Lean 4 定理签名与 WSL2 只读隔离**：拟在 `lean/Parametric.lean` 的 `Boxpack.Parametric` 命名空间加入下界迁移引理（沿用 `Init.Data.Rat.Lemmas`，待本地 `lake build` 实测）。
+
+  ```lean
+  theorem transferLB {L : Type} {old new : L → Prop} {f g : L → Rat} {b : Rat}
+      (sub : ∀ x, new x → old x)
+      (inc : ∀ x, new x → f x ≤ g x)
+      (lb : ∀ x, old x → b ≤ f x) :
+      ∀ x, new x → b ≤ g x := by
+    intro x hx
+    exact Rat.le_trans (lb x (sub x hx)) (inc x hx)
+
+  #print axioms transferLB
+  ```
+
+  - 规则收紧取 `g=f`；新增计费须另证每个新可行解总费用不降；公理集 ⊆ `{propext, Classical.choice, Quot.sound}`。
+  - WSL2 防写穿隔离方案：独立依赖基座 `/opt/co-orx/lean-base` 设 `root:root` + `chmod -R a-w`，无特权用户通过 `bwrap --unshare-all --die-with-parent --ro-bind / / --bind "$PWD" /work --chdir /work --tmpfs /tmp --setenv LEAN_PATH ...` 运行 `lean`（注：需先实测 WSL2 `CO-Research` 内核对 `bwrap` 非特权命名空间支持，不支持时退化为 `chmod -R a-w` + 只读 `LEAN_PATH`）。
+
+- **T2.4 `co-orx` 最小改动清单**：宿主独写外置 JSONL，数据库与冻结协议零改动。
+  - 最小事件行：
+    `{"run":"r1","seq":3,"attempt":1,"phase":"solve","start_ms":30,"end_ms":90,"status":"ok","tokens_in":0,"tokens_out":0,"cost_usd_micro":0}`
+  - 宿主输出至采集 stdout 的标量行：
+    `::orx:: {"step":1,"m":{"verified":1,"truck_count":2,"fleet_cost":320,"wall_ms":104,"retries":0}}`
+  - 最小 Rust 改动面（经 `co-orx/src/main.rs` 实核）：`src/main.rs`（`Command::Solver`、`command_name`、`dispatch`）、`src/commands/mod.rs`、新建 `src/commands/solver.rs`（仅接白名单任务 ID，禁止 CLI 传入任意核验器路径）、新建独立可信宿主二进制（建议命名为 `src/bin/co_orx_host.rs` 而非 `astra_host.rs`）。不碰 `plan_gate`（暂不增只读查询）、`orx.db` 与 `FROZEN.md`。
+
+### 新发现的源码事实（Round 2 核实）
+- `boxpack-harness/src/constraints.py:157–180`：C8 检查直接堆放在定向件上的上层货物重心。
+- `boxpack-harness/src/constraints.py:309–322,328–354`：A1 适用于非易碎上层件；`check_fleet` 当前返回字符串列表。
+- `boxpack-harness/src/solution_io.py:16–35`：JSON v1 使用 `right_rear_bottom` 坐标，`export_solution` 会反射 x/y。
+- `packingsolver/src/box/solution.cpp:346–380`、`src/boxstacks/solution.cpp:492–567`：ITEM 行重复写入 `bin.copies`，不能二次展开。
+- `packingsolver/src/box/instance.cpp:14–24`、`src/boxstacks/instance.cpp:14–24`：`ROTATION` 导出为字母姿态串而非整数。
+- `co-orx/src/main.rs:68,1686–1689,1743–1746`：新增 CLI 必改枚举、`command_name` 和 `dispatch` 三处（已复核无误）。
+- `co-orx/crates/orx-signals/src/lib.rs:637,924–949`：信号按精确行首前缀 `::orx:: ` 与 `m` 对象解析。
+
+### 下一轮最小可执行动作（进入实测编码阶段）
+1. 本地实现 6 件三层堆叠 fixture、结构化 `violation_witness` 与 `UNIQUE_NAME`（含 A1/C6/C8/C9 单项负例），实测验证旧规通过 → 新规仅一组冲突 → 跨车交换通过。
+2. 接入 `box`/`boxstacks` CSV 金样（按论文 3.1.2 姿态编号映射）与独立宿主快照核验，跑通一次“失败 → 修复 → 重验”的外置 JSONL 账本与 `::orx::` 信号解析；并在 WSL2 `CO-Research` 实测编译 `transferLB`、记录 `#print axioms` 与基座防写穿测试结果。
+
