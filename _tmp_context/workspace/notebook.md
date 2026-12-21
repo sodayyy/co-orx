@@ -1,0 +1,1 @@
+- 12-18 分工｜从上游仓库抠出独立源码基线前，先全局扫描编译期嵌入路径（include_str!、include_bytes!、build.rs、rust-embed），再划定裁剪边界，避免误删隐藏的编译硬依赖（AI 的判断）｜这次：扫描发现 src/local/demo.rs 在编译期嵌入 demo/nanochat/，因此保留 demo/ 而非盲目删除
