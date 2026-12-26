@@ -1,0 +1,517 @@
+{
+  "schema_version": "co-orx-solver-registry-v1",
+  "generated_at": "2026-12-25",
+  "verifiers": {
+    "3d_bpp": {
+      "verifier_id": "co-orx-exact-v2",
+      "verifier_path": "{ENGINE_ROOT}/verifier/exact_verifier.py",
+      "verifier_sha256": "91c9a8c2514c7207d26a8724ec579a4d11f0cfa3b0f5ecb64a82c3ad013aac02",
+      "candidate_schema": "co-orx-3dbpp-candidate-v2"
+    }
+  },
+  "solvers": [
+    {
+      "schema_version": "co-orx-solver-manifest-v1",
+      "solver_id": "internal_block_search",
+      "display_name": "boxpack-harness Block Search (N-first equal-height L4)",
+      "version": "1.0.0-side",
+      "problem_family": "3d_bpp",
+      "runtime": "python",
+      "origin": "boxpack-harness/src/block_search.py",
+      "artifacts": {
+        "binary_or_entry": "{BOXPACK_DIR}/src/block_search.py",
+        "sha256": "022408899a0fd58d5f9f20a01bed523bde4366445645d7281dc851b5e53d2315",
+        "adapter_entry": "{ENGINE_ROOT}/adapters/internal_solver_adapter.py",
+        "adapter_sha256": "cc11d1d3e29bf9cdb460bffef1049bb6cd3ea1d02d7de35e534df97c663d6e61"
+      },
+      "invocation": {
+        "command_template": "python3 {ENGINE_ROOT}/adapters/internal_solver_adapter.py --spec \"$CO_ORX_SPEC\" --out \"$CO_ORX_CANDIDATE_OUT\" --method block_search --order volume_desc",
+        "io_contract": {
+          "spec_env": "CO_ORX_SPEC",
+          "output_env": "CO_ORX_CANDIDATE_OUT",
+          "time_limit_env": "CO_ORX_TIME_LIMIT_SEC",
+          "candidate_schema": "co-orx-3dbpp-candidate-v2",
+          "success_exit_codes": [
+            0
+          ],
+          "deterministic": true
+        }
+      },
+      "resources": {
+        "default_timeout_ms": 5000,
+        "max_timeout_ms": 30000,
+        "memory_mb": 512,
+        "threads": 1,
+        "speed_tier": "fast",
+        "typical_solve_ms": 1150,
+        "objective_focus": "min_N"
+      },
+      "capabilities": {
+        "L0_geometry_weight": {
+          "level": "native",
+          "notes": "Disjoint 2D floor footprints inside ChainTruck bounds/weight."
+        },
+        "L1_non_floating": {
+          "level": "native",
+          "notes": "Column blocks built bottom-up from z=0."
+        },
+        "L2_support_ratio": {
+          "level": "native",
+          "notes": "Full-support columns achieve alpha=1.0."
+        },
+        "L2_fragile_no_stack": {
+          "level": "native",
+          "notes": "Fragile G3 placed exclusively as single top cap on standard columns or floor."
+        },
+        "L3_oriented_pose": {
+          "level": "native",
+          "notes": "G4/G5 locked to original orientation r=1."
+        },
+        "L3_oriented_cog": {
+          "level": "native",
+          "notes": "Homogeneous oriented columns guarantee CoG inside lower box."
+        },
+        "L4_chain_pressure": {
+          "level": "native",
+          "notes": "Exact rational count_limit enforces chain_area_v1 pressure <= p."
+        },
+        "L4_z_clearance": {
+          "level": "native",
+          "notes": "Height cap set to H - eff_delta."
+        },
+        "heterogeneous_fleet": {
+          "level": "unsupported",
+          "notes": "pack_blocks raises ValueError if fleet has mixed truck heights."
+        },
+        "heterogeneous_fee": {
+          "level": "approx",
+          "notes": "Adapter ranks (N, C) lexicographically; cannot discover higher-N lower-C heterogeneous points."
+        },
+        "arbitrary_catalog": {
+          "level": "unsupported",
+          "notes": "make_blocks hardcodes G1..G5 catalog recipes."
+        },
+        "extra_rules.UNIQUE_NAME": {
+          "level": "unsupported",
+          "notes": "No per-truck SKU count cap."
+        },
+        "extra_rules.FORBID_MIX_KINDS": {
+          "level": "unsupported",
+          "notes": "No kind separation across trucks."
+        },
+        "extra_rules.TRUCK_FORBID_NAMES": {
+          "level": "unsupported",
+          "notes": "No truck-SKU prohibition filter."
+        },
+        "extra_rules.MAX_TRUCK_WEIGHT_RATIO": {
+          "level": "unsupported",
+          "notes": "No fractional weight-ratio cap."
+        }
+      },
+      "repair_hooks": {
+        "eligible_as_stage1": true,
+        "preferred_stage2_repair": "truck_level_rule_aware_ep"
+      }
+    },
+    {
+      "schema_version": "co-orx-solver-manifest-v1",
+      "solver_id": "internal_constrained_ep",
+      "display_name": "boxpack-harness Constrained Extreme-Point (General L0-L4)",
+      "version": "1.0.0-side",
+      "problem_family": "3d_bpp",
+      "runtime": "python",
+      "origin": "boxpack-harness/src/constrained_ep.py",
+      "artifacts": {
+        "binary_or_entry": "{BOXPACK_DIR}/src/constrained_ep.py",
+        "sha256": "c64b5d01f300eedfef1c87a1fc4b27b6adb8faf9ce423f525e0adbb6db115fce",
+        "adapter_entry": "{ENGINE_ROOT}/adapters/internal_solver_adapter.py",
+        "adapter_sha256": "cc11d1d3e29bf9cdb460bffef1049bb6cd3ea1d02d7de35e534df97c663d6e61"
+      },
+      "invocation": {
+        "command_template": "python3 {ENGINE_ROOT}/adapters/internal_solver_adapter.py --spec \"$CO_ORX_SPEC\" --out \"$CO_ORX_CANDIDATE_OUT\" --method constrained_ep --order volume_desc",
+        "io_contract": {
+          "spec_env": "CO_ORX_SPEC",
+          "output_env": "CO_ORX_CANDIDATE_OUT",
+          "time_limit_env": "CO_ORX_TIME_LIMIT_SEC",
+          "candidate_schema": "co-orx-3dbpp-candidate-v2",
+          "success_exit_codes": [
+            0
+          ],
+          "deterministic": true
+        }
+      },
+      "resources": {
+        "default_timeout_ms": 35000,
+        "max_timeout_ms": 60000,
+        "memory_mb": 1024,
+        "threads": 1,
+        "speed_tier": "slow",
+        "typical_solve_ms": 26500,
+        "objective_focus": "min_N"
+      },
+      "capabilities": {
+        "L0_geometry_weight": {
+          "level": "native",
+          "notes": "Exact integer grid bounds, non-overlap, and weight cap."
+        },
+        "L1_non_floating": {
+          "level": "native",
+          "notes": "Checks positive direct support for z > 0."
+        },
+        "L2_support_ratio": {
+          "level": "native",
+          "notes": "Supports arbitrary alpha in [0, 1]."
+        },
+        "L2_fragile_no_stack": {
+          "level": "native",
+          "notes": "Bidirectional contact checks for C5/C6."
+        },
+        "L3_oriented_pose": {
+          "level": "native",
+          "notes": "Restricts oriented items to original dims."
+        },
+        "L3_oriented_cog": {
+          "level": "native",
+          "notes": "Checks bidirectional CoG projection onto oriented supports."
+        },
+        "L4_chain_pressure": {
+          "level": "native",
+          "notes": "Full chain_area_v1 vertical load recomputation on every candidate EP."
+        },
+        "L4_z_clearance": {
+          "level": "native",
+          "notes": "Respects clearance parameter delta."
+        },
+        "heterogeneous_fleet": {
+          "level": "native",
+          "notes": "Fixed fleet list accepts mixed truck dimensions."
+        },
+        "heterogeneous_fee": {
+          "level": "approx",
+          "notes": "Adapter tries 4 preset plans and ranks (N, C) lexicographically."
+        },
+        "arbitrary_catalog": {
+          "level": "native",
+          "notes": "Works on any SKU catalog (not restricted to G1..G5)."
+        },
+        "extra_rules.UNIQUE_NAME": {
+          "level": "unsupported",
+          "notes": "Base adapter ignores extra_rules."
+        },
+        "extra_rules.FORBID_MIX_KINDS": {
+          "level": "unsupported",
+          "notes": "Base adapter ignores extra_rules."
+        },
+        "extra_rules.TRUCK_FORBID_NAMES": {
+          "level": "unsupported",
+          "notes": "Base adapter ignores extra_rules."
+        },
+        "extra_rules.MAX_TRUCK_WEIGHT_RATIO": {
+          "level": "unsupported",
+          "notes": "Base adapter ignores extra_rules."
+        }
+      },
+      "repair_hooks": {
+        "eligible_as_stage1": false,
+        "preferred_stage2_repair": "truck_level_rule_aware_ep"
+      }
+    },
+    {
+      "schema_version": "co-orx-solver-manifest-v1",
+      "solver_id": "packingsolver_box_aware",
+      "display_name": "fontanf/packingsolver box (C++ ultra-fast geometric)",
+      "version": "0.0.0-git-837b4018",
+      "problem_family": "3d_bpp",
+      "runtime": "native_cpp",
+      "origin": "https://github.com/fontanf/packingsolver @ 837b4018",
+      "artifacts": {
+        "binary_or_entry": "{PACKINGSOLVER_BUILD}/src/box/packingsolver_box",
+        "sha256": "ad0d33eaaf6fccd2614fa923b5f6f57fde5480ec0510ef66d0c06d14046fd12a",
+        "adapter_entry": "{ENGINE_ROOT}/adapters/packingsolver_adapter.py",
+        "adapter_sha256": "025b4b21af97f3c80fecbc0f1b21d280e6f0fd9502268f1bbb014f357f162f89"
+      },
+      "invocation": {
+        "command_template": "python3 {ENGINE_ROOT}/adapters/packingsolver_adapter.py --spec \"$CO_ORX_SPEC\" --out \"$CO_ORX_CANDIDATE_OUT\" --solver-kind box --mode aware --time-limit \"$CO_ORX_TIME_LIMIT_SEC\"",
+        "io_contract": {
+          "spec_env": "CO_ORX_SPEC",
+          "output_env": "CO_ORX_CANDIDATE_OUT",
+          "time_limit_env": "CO_ORX_TIME_LIMIT_SEC",
+          "candidate_schema": "co-orx-3dbpp-candidate-v2",
+          "success_exit_codes": [
+            0
+          ],
+          "deterministic": true
+        }
+      },
+      "resources": {
+        "default_timeout_ms": 3000,
+        "max_timeout_ms": 15000,
+        "memory_mb": 1024,
+        "threads": 1,
+        "speed_tier": "ultra_fast",
+        "typical_solve_ms": 130,
+        "objective_focus": "min_C"
+      },
+      "capabilities": {
+        "L0_geometry_weight": {
+          "level": "native",
+          "notes": "126 ms on 300 items; exact 3D geometry & weight cap."
+        },
+        "L1_non_floating": {
+          "level": "native",
+          "notes": "Default box packing anchors boxes onto floor/lower boxes."
+        },
+        "L2_support_ratio": {
+          "level": "unsupported",
+          "notes": "Does not enforce alpha>=0.8 support area ratio (38 A1 violations on 300-item L4)."
+        },
+        "L2_fragile_no_stack": {
+          "level": "unsupported",
+          "notes": "Fast box mode omits fragile stacking ban (54 C5 + 23 C6 violations on 300-item L4)."
+        },
+        "L3_oriented_pose": {
+          "level": "native",
+          "notes": "Aware mode locks oriented items to ROTATION_XYZ only."
+        },
+        "L3_oriented_cog": {
+          "level": "unsupported",
+          "notes": "No oriented CoG projection rule (27 C8 violations on 300-item L4)."
+        },
+        "L4_chain_pressure": {
+          "level": "approx",
+          "notes": "Even with HiGHS MAXIMUM_WEIGHT_ABOVE, static load model differs from chain_area_v1."
+        },
+        "L4_z_clearance": {
+          "level": "native",
+          "notes": "Aware mode subtracts eff_delta from bin height Z."
+        },
+        "heterogeneous_fleet": {
+          "level": "native",
+          "notes": "Variable-sized bin packing over arbitrary bin types."
+        },
+        "heterogeneous_fee": {
+          "level": "approx",
+          "notes": "Per-bin COST proxy approximates base_fee + weight_fee."
+        },
+        "arbitrary_catalog": {
+          "level": "native",
+          "notes": "Works on any SKU catalog."
+        },
+        "extra_rules.UNIQUE_NAME": {
+          "level": "unsupported"
+        },
+        "extra_rules.FORBID_MIX_KINDS": {
+          "level": "unsupported"
+        },
+        "extra_rules.TRUCK_FORBID_NAMES": {
+          "level": "unsupported"
+        },
+        "extra_rules.MAX_TRUCK_WEIGHT_RATIO": {
+          "level": "post_repair"
+        }
+      },
+      "repair_hooks": {
+        "eligible_as_stage1": true,
+        "preferred_stage2_repair": "truck_level_rule_aware_ep"
+      }
+    },
+    {
+      "schema_version": "co-orx-solver-manifest-v1",
+      "solver_id": "packingsolver_boxstacks_highs",
+      "display_name": "fontanf/packingsolver boxstacks (C++ aware + HiGHS L4)",
+      "version": "0.0.0-git-837b4018",
+      "problem_family": "3d_bpp",
+      "runtime": "native_cpp",
+      "origin": "https://github.com/fontanf/packingsolver @ 837b4018 (HiGHS enabled)",
+      "artifacts": {
+        "binary_or_entry": "{PACKINGSOLVER_BUILD}/src/boxstacks/packingsolver_boxstacks",
+        "sha256": "f626b0e7bd4ef5196c7649ac2d526d1f1df4c2101d338d6ca73e96975111c20d",
+        "adapter_entry": "{ENGINE_ROOT}/adapters/packingsolver_adapter.py",
+        "adapter_sha256": "025b4b21af97f3c80fecbc0f1b21d280e6f0fd9502268f1bbb014f357f162f89"
+      },
+      "invocation": {
+        "command_template": "python3 {ENGINE_ROOT}/adapters/packingsolver_adapter.py --spec \"$CO_ORX_SPEC\" --out \"$CO_ORX_CANDIDATE_OUT\" --solver-kind boxstacks --mode aware --time-limit \"$CO_ORX_TIME_LIMIT_SEC\"",
+        "io_contract": {
+          "spec_env": "CO_ORX_SPEC",
+          "output_env": "CO_ORX_CANDIDATE_OUT",
+          "time_limit_env": "CO_ORX_TIME_LIMIT_SEC",
+          "candidate_schema": "co-orx-3dbpp-candidate-v2",
+          "success_exit_codes": [
+            0
+          ],
+          "deterministic": true
+        }
+      },
+      "resources": {
+        "default_timeout_ms": 3500,
+        "max_timeout_ms": 30000,
+        "memory_mb": 2048,
+        "threads": 1,
+        "speed_tier": "medium",
+        "typical_solve_ms": 3000,
+        "objective_focus": "min_C"
+      },
+      "capabilities": {
+        "L0_geometry_weight": {
+          "level": "native",
+          "notes": "Exact bin bounds and MAXIMUM_WEIGHT."
+        },
+        "L1_non_floating": {
+          "level": "native",
+          "notes": "Stack columns built from floor z=0."
+        },
+        "L2_support_ratio": {
+          "level": "native",
+          "notes": "Per-SKU STACKABILITY_ID enforces 100% same-footprint contact."
+        },
+        "L2_fragile_no_stack": {
+          "level": "native",
+          "notes": "MAXIMUM_STACKABILITY=1 & MAXIMUM_WEIGHT_ABOVE=0 puts fragile items single-layer on floor (sound inner approximation of C5/C6)."
+        },
+        "L3_oriented_pose": {
+          "level": "native",
+          "notes": "ROTATION_XYZ=1, ROTATION_YXZ=0 for oriented items."
+        },
+        "L3_oriented_cog": {
+          "level": "native",
+          "notes": "Same-footprint stacks guarantee upper CoG inside supporting oriented box."
+        },
+        "L4_chain_pressure": {
+          "level": "native",
+          "notes": "MAXIMUM_WEIGHT_ABOVE = floor(p*L*W/10000) enforced with HiGHS LP."
+        },
+        "L4_z_clearance": {
+          "level": "native",
+          "notes": "Aware mode subtracts eff_delta from bin height."
+        },
+        "heterogeneous_fleet": {
+          "level": "native",
+          "notes": "Variable-sized bin packing handles mixed truck dimensions."
+        },
+        "heterogeneous_fee": {
+          "level": "approx",
+          "notes": "Per-bin COST proxy = base_fee + 0.5*wfee*cap_weight."
+        },
+        "arbitrary_catalog": {
+          "level": "native",
+          "notes": "General SKU catalog (unlike recipe-locked block_search)."
+        },
+        "extra_rules.UNIQUE_NAME": {
+          "level": "unsupported"
+        },
+        "extra_rules.FORBID_MIX_KINDS": {
+          "level": "unsupported"
+        },
+        "extra_rules.TRUCK_FORBID_NAMES": {
+          "level": "unsupported"
+        },
+        "extra_rules.MAX_TRUCK_WEIGHT_RATIO": {
+          "level": "post_repair"
+        }
+      },
+      "repair_hooks": {
+        "eligible_as_stage1": true,
+        "preferred_stage2_repair": "truck_level_rule_aware_ep"
+      }
+    },
+    {
+      "schema_version": "co-orx-solver-manifest-v1",
+      "solver_id": "internal_mixed_blocks",
+      "display_name": "boxpack-harness Mixed-Fleet Block Search (Heterogeneous C-first L4)",
+      "version": "1.0.0-swarmC",
+      "problem_family": "3d_bpp",
+      "runtime": "python",
+      "origin": "boxpack-harness/src/mixed_blocks.py + co_orx_engine/adapters/mixed_blocks_adapter.py",
+      "artifacts": {
+        "binary_or_entry": "{BOXPACK_DIR}/src/mixed_blocks.py",
+        "sha256": "1c42912544a9365660bd75c3936d8326775bcebf96b756047071f4d328c77f38",
+        "adapter_entry": "{ENGINE_ROOT}/adapters/mixed_blocks_adapter.py",
+        "adapter_sha256": "0d8f5873f64e19bf7efe3026d2c2fd784560562262380fe64d30e156b97907dd"
+      },
+      "invocation": {
+        "command_template": "python3 {ENGINE_ROOT}/adapters/mixed_blocks_adapter.py --spec \"$CO_ORX_SPEC\" --out \"$CO_ORX_CANDIDATE_OUT\" --objective cost_first --time-limit \"$CO_ORX_TIME_LIMIT_SEC\"",
+        "io_contract": {
+          "spec_env": "CO_ORX_SPEC",
+          "output_env": "CO_ORX_CANDIDATE_OUT",
+          "time_limit_env": "CO_ORX_TIME_LIMIT_SEC",
+          "candidate_schema": "co-orx-3dbpp-candidate-v2",
+          "success_exit_codes": [
+            0
+          ],
+          "deterministic": true
+        }
+      },
+      "resources": {
+        "default_timeout_ms": 6000,
+        "max_timeout_ms": 30000,
+        "memory_mb": 512,
+        "threads": 1,
+        "speed_tier": "fast",
+        "typical_solve_ms": 1400,
+        "objective_focus": "min_C"
+      },
+      "capabilities": {
+        "L0_geometry_weight": {
+          "level": "native",
+          "notes": "Sequential per-truck ChainTruck bounds & weight."
+        },
+        "L1_non_floating": {
+          "level": "native",
+          "notes": "Bottom-up block columns from z=0."
+        },
+        "L2_support_ratio": {
+          "level": "native",
+          "notes": "Full-support columns (alpha=1.0)."
+        },
+        "L2_fragile_no_stack": {
+          "level": "native",
+          "notes": "Capped fragile blocks on standard columns or floor."
+        },
+        "L3_oriented_pose": {
+          "level": "native",
+          "notes": "Oriented G4/G5 locked to r=1."
+        },
+        "L3_oriented_cog": {
+          "level": "native",
+          "notes": "Same-footprint oriented columns."
+        },
+        "L4_chain_pressure": {
+          "level": "native",
+          "notes": "Exact rational count_limit enforces chain_area_v1 <= p."
+        },
+        "L4_z_clearance": {
+          "level": "native",
+          "notes": "Per-truck height cap H_k - eff_delta."
+        },
+        "heterogeneous_fleet": {
+          "level": "native",
+          "notes": "Reconstructs blocks per truck height, enabling mixed 车型1(H=220)+车型2(H=250) fleets."
+        },
+        "heterogeneous_fee": {
+          "level": "native",
+          "notes": "Enumerates mixed fleets by exact Fraction cost LB with branch-and-bound pruning; minimizes (C, N)."
+        },
+        "arbitrary_catalog": {
+          "level": "unsupported",
+          "notes": "Inherits G1..G5 block recipes from block_search."
+        },
+        "extra_rules.UNIQUE_NAME": {
+          "level": "unsupported"
+        },
+        "extra_rules.FORBID_MIX_KINDS": {
+          "level": "unsupported"
+        },
+        "extra_rules.TRUCK_FORBID_NAMES": {
+          "level": "unsupported"
+        },
+        "extra_rules.MAX_TRUCK_WEIGHT_RATIO": {
+          "level": "unsupported"
+        }
+      },
+      "repair_hooks": {
+        "eligible_as_stage1": true,
+        "preferred_stage2_repair": "truck_level_rule_aware_ep"
+      }
+    }
+  ]
+}

@@ -1,0 +1,58 @@
+# Example human-authored OR Solver Plugin Manifest (`co-solver.toml`)
+# Compiled into `solvers_registry.json` (with locked SHA-256 digests verified before launch).
+# Parseable directly in Rust `src/commands/solver.rs` via existing `toml = "0.8"` + `serde = "1"`.
+
+schema_version = "co-orx-solver-manifest-v1"
+solver_id = "packingsolver_boxstacks_highs"
+display_name = "fontanf/packingsolver boxstacks (aware + HiGHS)"
+version = "0.0.0-git-837b4018"
+problem_family = "3d_bpp"
+runtime = "native_cpp"
+origin = "https://github.com/fontanf/packingsolver @ 837b4018 (built with HiGHS LP)"
+
+[artifacts]
+binary_or_entry = "{PACKINGSOLVER_BUILD}/src/boxstacks/packingsolver_boxstacks"
+sha256 = "f626b0e7bd4ef5196c7649ac2d526d1f1df4c2101d338d6ca73e96975111c20d"
+adapter_entry = "{ENGINE_ROOT}/adapters/packingsolver_adapter.py"
+adapter_sha256 = "01c76d3911b8ba43286069f57c76175ac3d493db1c1bd5538c8132b828fad36f"
+
+[invocation]
+command_template = "python3 {ENGINE_ROOT}/adapters/packingsolver_adapter.py --spec \"$CO_ORX_SPEC\" --out \"$CO_ORX_CANDIDATE_OUT\" --solver-kind boxstacks --mode aware --time-limit \"$CO_ORX_TIME_LIMIT_SEC\""
+
+[invocation.io_contract]
+spec_env = "CO_ORX_SPEC"
+output_env = "CO_ORX_CANDIDATE_OUT"
+time_limit_env = "CO_ORX_TIME_LIMIT_SEC"
+candidate_schema = "co-orx-3dbpp-candidate-v2"
+success_exit_codes = [0]
+deterministic = true
+
+[resources]
+default_timeout_ms = 3500
+max_timeout_ms = 30000
+memory_mb = 2048
+threads = 1
+speed_tier = "medium"
+typical_solve_ms = 3000
+objective_focus = "min_C"
+
+[repair_hooks]
+eligible_as_stage1 = true
+preferred_stage2_repair = "truck_level_rule_aware_ep"
+
+[capabilities]
+L0_geometry_weight = { level = "native", notes = "Exact C++ bin geometry and MAXIMUM_WEIGHT." }
+L1_non_floating = { level = "native", notes = "Stack-column structure guarantees full vertical contact." }
+L2_support_ratio = { level = "native", notes = "Per-SKU STACKABILITY_ID enforces 100% same-footprint support (>= any alpha <= 1)." }
+L2_fragile_no_stack = { level = "native", notes = "MAXIMUM_STACKABILITY=1 & MAXIMUM_WEIGHT_ABOVE=0 places fragile items single-layer on floor." }
+L3_oriented_pose = { level = "native", notes = "ROTATION_XYZ=1, ROTATION_YXZ=0 for oriented items." }
+L3_oriented_cog = { level = "native", notes = "Same-footprint STACKABILITY_ID keeps every upper CoG centered inside supporting oriented box." }
+L4_chain_pressure = { level = "native", notes = "MAXIMUM_WEIGHT_ABOVE = floor(p * L * W / 10000) enforced via HiGHS LP in stack columns." }
+L4_z_clearance = { level = "native", notes = "Bin height reduced by eff_delta before solve." }
+heterogeneous_fleet = { level = "native", notes = "Variable-sized bin packing natively mixes distinct truck dimensions." }
+heterogeneous_fee = { level = "approx", notes = "Per-bin COST approximates weight_fee via base_fee + 0.5*wfee*cap_weight." }
+arbitrary_catalog = { level = "native", notes = "General SKU catalog; no hardcoded item recipes." }
+"extra_rules.UNIQUE_NAME" = { level = "unsupported", notes = "No per-bin SKU cardinality constraint in upstream boxstacks." }
+"extra_rules.FORBID_MIX_KINDS" = { level = "unsupported", notes = "No cross-kind bin exclusion constraint in upstream boxstacks." }
+"extra_rules.TRUCK_FORBID_NAMES" = { level = "unsupported", notes = "No bin-type item compatibility matrix in current adapter." }
+"extra_rules.MAX_TRUCK_WEIGHT_RATIO" = { level = "post_repair", notes = "Can be encoded into bin MAXIMUM_WEIGHT in adapter or repaired." }

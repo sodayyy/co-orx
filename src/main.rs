@@ -210,6 +210,10 @@ enum Command {
 
     /// Trusted combinatorial optimization solver & independent verifier gate.
     Solver(SolverArgs),
+
+    /// Standalone stateless stdio MCP server for Combinatorial Optimization / OR agents.
+    #[command(name = "co-mcp")]
+    CoMcp,
 }
 
 #[derive(Args, Debug)]
@@ -1664,6 +1668,13 @@ async fn run_cli() {
         }
         return;
     }
+    if matches!(command, Command::CoMcp) {
+        if let Err(error) = commands::co_mcp::run().await {
+            eprintln!("orx co-mcp: {error}");
+            std::process::exit(1);
+        }
+        return;
+    }
     if matches!(command, Command::Mcp) {
         if let Err(err) = commands::mcp::run().await {
             // stderr only; a failed bridge degrades plan mode, never the CLI.
@@ -1862,6 +1873,7 @@ fn ends_with_its_stdout(command: &Command) -> bool {
             | Command::Serve(_)
             | Command::Mcp
             | Command::AlphaxivMcp
+            | Command::CoMcp
             | Command::AntigravityGate
             | Command::RemoteHost(_)
             | Command::PlanGate
@@ -1929,6 +1941,7 @@ fn command_name(command: &Command) -> &'static str {
         Command::RemoteHost(_) => "remote-host",
         Command::Lean(_) => "lean",
         Command::Solver(_) => "solver",
+        Command::CoMcp => "co-mcp",
     }
 }
 
@@ -2005,6 +2018,7 @@ async fn dispatch(command: Command) -> error::Result<()> {
         Command::RemoteHost(_) => unreachable!("handled before dispatch"),
         Command::Lean(args) => commands::lean::run(args).await,
         Command::Solver(args) => commands::solver::run(args).await,
+        Command::CoMcp => unreachable!("handled before dispatch"),
     }
 }
 
@@ -2026,6 +2040,7 @@ fn command_uses_lifecycle_lock(command: &Command) -> bool {
             | Command::PlanGate
             | Command::InvocationGate
             | Command::AlphaxivMcp
+            | Command::CoMcp
             | Command::Mcp
             | Command::AntigravityGate
             | Command::PublishBranch(_)
