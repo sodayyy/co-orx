@@ -204,6 +204,185 @@ enum Command {
     /// Internal: manage a persistent SSH remote host.
     #[command(name = "remote-host", hide = true)]
     RemoteHost(RemoteHostArgs),
+
+    /// Cross-source Lean 4 read-only verification gate (Palomar dual-layer compare & check).
+    Lean(LeanArgs),
+
+    /// Trusted combinatorial optimization solver & independent verifier gate.
+    Solver(SolverArgs),
+}
+
+#[derive(Args, Debug)]
+pub struct LeanArgs {
+    #[command(subcommand)]
+    pub command: LeanCommand,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum LeanCommand {
+    /// Compile and audit a Lean 4 file against a shared read-only Mathlib4 base (fast dev check).
+    Check(LeanCheckArgs),
+    /// Palomar dual-layer Challenge/Solution comparator (AuditDriver || KernelAudit in split-RO bwrap).
+    Compare(LeanCompareArgs),
+}
+
+#[derive(Args, Debug)]
+pub struct LeanCompareArgs {
+    /// Immutable Challenge `.lean` file declaring target claims.
+    #[arg(long)]
+    pub challenge: std::path::PathBuf,
+    /// Optional expected SHA-256 hex digest of `--challenge`.
+    #[arg(long)]
+    pub challenge_sha256: Option<String>,
+    /// Agent-authored Solution `.lean` file providing proofs.
+    #[arg(long)]
+    pub solution: std::path::PathBuf,
+    /// Claim-to-proof mapping `ChallengeClaim=SolutionProof` (repeatable).
+    #[arg(long)]
+    pub claim: Vec<String>,
+    /// Shared read-only Mathlib4 Lake project base.
+    #[arg(long)]
+    pub base: Option<std::path::PathBuf>,
+    /// Optional dependency `.lean` files to compile before Challenge/Solution.
+    #[arg(long)]
+    pub dep: Vec<std::path::PathBuf>,
+    /// Optional atomic SHA-256 `.olean` cache dir for compiled deps.
+    #[arg(long)]
+    pub dep_cache_dir: Option<std::path::PathBuf>,
+    /// Disable bwrap split-RO sandbox (debug only).
+    #[arg(long)]
+    pub no_bwrap: bool,
+    /// Append phase cost event to JSONL ledger.
+    #[arg(long)]
+    pub ledger: Option<std::path::PathBuf>,
+    #[arg(long, default_value = "lean-cmp")]
+    pub run_id: String,
+    #[arg(long, default_value = "reuse")]
+    pub strategy: String,
+    #[arg(long, default_value = "lean-compare")]
+    pub rule_id: String,
+    #[arg(long, default_value_t = 1)]
+    pub step: u64,
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Args, Debug)]
+pub struct LeanCheckArgs {
+    /// Target `.lean` file to compile and audit.
+    pub file: std::path::PathBuf,
+    /// Shared read-only Mathlib4 Lake project base (default: $CO_ORX_LEAN_BASE or ~/co-lean-env/mathlib_verify).
+    #[arg(long)]
+    pub base: Option<std::path::PathBuf>,
+    /// Optional dependency `.lean` files to compile before the target file.
+    #[arg(long)]
+    pub dep: Vec<std::path::PathBuf>,
+    /// Optional read-only Spec file whose SHA-256 must match `--spec-sha256`.
+    #[arg(long)]
+    pub spec: Option<std::path::PathBuf>,
+    /// Expected SHA-256 hex digest of `--spec`.
+    #[arg(long)]
+    pub spec_sha256: Option<String>,
+    /// Theorem name(s) required to appear in `#print axioms` output.
+    #[arg(long)]
+    pub require_theorem: Vec<String>,
+    /// Disable bwrap kernel read-only mount (fallback to LEAN_PATH only).
+    #[arg(long)]
+    pub no_bwrap: bool,
+    /// Append phase cost event to this JSONL ledger file.
+    #[arg(long)]
+    pub ledger: Option<std::path::PathBuf>,
+    /// Write JSON verification receipt to this file.
+    #[arg(long)]
+    pub receipt_out: Option<std::path::PathBuf>,
+    #[arg(long, default_value = "lean-run")]
+    pub run_id: String,
+    #[arg(long, default_value = "reuse")]
+    pub strategy: String,
+    #[arg(long, default_value = "lean-gate")]
+    pub rule_id: String,
+    /// Step index for `::orx::` signal reporting.
+    #[arg(long, default_value_t = 1)]
+    pub step: u64,
+    /// Print full JSON receipt to stdout.
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Args, Debug)]
+pub struct SolverArgs {
+    #[command(subcommand)]
+    pub command: SolverCommand,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum SolverCommand {
+    /// Independently verify an existing Candidate JSON v2 file against a spec.
+    Verify(SolverVerifyArgs),
+    /// Execute a solver command under a SHA-256-locked trusted task registry and verify output.
+    Run(SolverRunArgs),
+}
+
+#[derive(Args, Debug)]
+pub struct SolverVerifyArgs {
+    #[arg(long)]
+    pub verifier: std::path::PathBuf,
+    #[arg(long)]
+    pub spec: std::path::PathBuf,
+    #[arg(long)]
+    pub candidate: std::path::PathBuf,
+    #[arg(long)]
+    pub expected_spec_sha256: Option<String>,
+    #[arg(long)]
+    pub expected_verifier_sha256: Option<String>,
+    #[arg(long)]
+    pub ledger: Option<std::path::PathBuf>,
+    #[arg(long)]
+    pub provenance_out: Option<std::path::PathBuf>,
+    #[arg(long, default_value = "verify-run")]
+    pub run_id: String,
+    #[arg(long, default_value = "fixed")]
+    pub strategy: String,
+    #[arg(long, default_value = "default")]
+    pub rule_id: String,
+    #[arg(long, default_value = "unknown")]
+    pub solver_id: String,
+    #[arg(long, default_value_t = 1)]
+    pub step: u64,
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Args, Debug)]
+pub struct SolverRunArgs {
+    /// Trusted registry JSON outside the experiment worktree mapping task_id -> {spec, verifier, sha256}.
+    #[arg(long)]
+    pub registry: std::path::PathBuf,
+    /// Whitelisted task ID in the trusted registry.
+    #[arg(long)]
+    pub task: String,
+    /// Shell command producing Candidate JSON v2 at `$CO_ORX_CANDIDATE_OUT` reading `$CO_ORX_SPEC`.
+    #[arg(long)]
+    pub solver_cmd: String,
+    /// Optional explicit output path for the candidate JSON.
+    #[arg(long)]
+    pub candidate_out: Option<std::path::PathBuf>,
+    #[arg(long)]
+    pub ledger: Option<std::path::PathBuf>,
+    #[arg(long)]
+    pub provenance_out: Option<std::path::PathBuf>,
+    #[arg(long, default_value = "solver-run")]
+    pub run_id: String,
+    #[arg(long, default_value = "fixed")]
+    pub strategy: String,
+    #[arg(long)]
+    pub rule_id: Option<String>,
+    #[arg(long, default_value = "solver")]
+    pub solver_id: String,
+    #[arg(long, default_value_t = 1)]
+    pub step: u64,
+    #[arg(long)]
+    pub json: bool,
 }
 
 #[derive(Args, Debug)]
@@ -353,6 +532,28 @@ pub enum ProjectCommand {
         /// Folder to create the project in (default: ./<file or project name>).
         #[arg(long)]
         path: Option<String>,
+    },
+
+    /// Headless CLI registration of a local folder as an orx project (no `orx up` daemon required).
+    Init {
+        /// Project display name.
+        #[arg(long)]
+        name: String,
+        /// Local repository folder path.
+        #[arg(long)]
+        path: String,
+        /// Default run command inherited by experiments.
+        #[arg(long = "run-command")]
+        run_command: Option<String>,
+        /// Create the folder if it does not exist.
+        #[arg(long)]
+        create_folder: bool,
+        /// Initialize git in the folder if needed.
+        #[arg(long)]
+        init_git: bool,
+        /// Emit the created project record as JSON.
+        #[arg(long)]
+        json: bool,
     },
 }
 
@@ -1726,6 +1927,8 @@ fn command_name(command: &Command) -> &'static str {
         Command::AntigravityGate => "antigravity-gate",
         Command::PublishBranch(_) => "publish-branch",
         Command::RemoteHost(_) => "remote-host",
+        Command::Lean(_) => "lean",
+        Command::Solver(_) => "solver",
     }
 }
 
@@ -1800,6 +2003,8 @@ async fn dispatch(command: Command) -> error::Result<()> {
         Command::AlphaxivMcp => unreachable!("handled before dispatch"),
         Command::PublishBranch(_) => unreachable!("handled before dispatch"),
         Command::RemoteHost(_) => unreachable!("handled before dispatch"),
+        Command::Lean(args) => commands::lean::run(args).await,
+        Command::Solver(args) => commands::solver::run(args).await,
     }
 }
 
@@ -1825,6 +2030,8 @@ fn command_uses_lifecycle_lock(command: &Command) -> bool {
             | Command::AntigravityGate
             | Command::PublishBranch(_)
             | Command::RemoteHost(_)
+            | Command::Lean(_)
+            | Command::Solver(_)
     )
 }
 
@@ -1948,5 +2155,51 @@ mod cli_tests {
         };
         assert_eq!(args.backend.as_deref(), Some("openresearch"));
         assert_eq!(args.flavor.as_deref(), Some("h100_sxm"));
+    }
+
+    #[test]
+    fn lean_and_solver_commands_parse() {
+        let cli_cmp = Cli::try_parse_from([
+            "orx",
+            "lean",
+            "compare",
+            "--challenge",
+            "Challenge.lean",
+            "--solution",
+            "Solution.lean",
+            "--claim",
+            "Claim_A=proof_a",
+            "--step",
+            "1",
+        ])
+        .expect("lean compare should parse");
+        assert!(matches!(cli_cmp.command, Some(Command::Lean(_))));
+
+        let cli_lean = Cli::try_parse_from([
+            "orx",
+            "lean",
+            "check",
+            "SideTheorems.lean",
+            "--require-theorem",
+            "CoOrx.SideTheorems.transferLB",
+            "--step",
+            "2",
+        ])
+        .expect("lean check should parse");
+        assert!(matches!(cli_lean.command, Some(Command::Lean(_))));
+
+        let cli_solver = Cli::try_parse_from([
+            "orx",
+            "solver",
+            "run",
+            "--registry",
+            "/tmp/reg.json",
+            "--task",
+            "boxpack_300_l4",
+            "--solver-cmd",
+            "python3 solve.py",
+        ])
+        .expect("solver run should parse");
+        assert!(matches!(cli_solver.command, Some(Command::Solver(_))));
     }
 }

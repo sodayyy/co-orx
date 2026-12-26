@@ -81,6 +81,43 @@ pub async fn run(args: crate::ProjectArgs) -> Result<()> {
             Ok(())
         }
         ProjectCommand::Create { name, path } => propose(&name, path.as_deref()),
+        ProjectCommand::Init {
+            name,
+            path,
+            run_command,
+            create_folder,
+            init_git,
+            json,
+        } => {
+            let store = crate::store::Store::open()?;
+            let project = crate::local::projects::create_project(
+                &store,
+                &name,
+                &path,
+                crate::local::projects::CreateProjectOptions {
+                    create_folder,
+                    require_new_folder: false,
+                    initialize_git: init_git,
+                    clone_url: None,
+                    shallow_clone: false,
+                    run_command,
+                    paper_id: None,
+                    paper_pdf: None,
+                },
+            )?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&project)?);
+            } else {
+                println!("✓ Initialized local project");
+                println!("  id:      {}", project.id);
+                println!("  name:    {}", project.name);
+                println!("  path:    {}", project.repo_path);
+                if let Some(cmd) = &project.run_command {
+                    println!("  command: {cmd}");
+                }
+            }
+            Ok(())
+        }
         ProjectCommand::Unpublish { project_id } => {
             let store = crate::store::Store::open()?;
             let project =

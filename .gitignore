@@ -36,3 +36,7 @@ ui/package-lock.json
 # Lean 4 / Mathlib4 build artifacts (never commit)
 .lake/
 lake-packages/
+
+# Python bytecode
+__pycache__/
+*.pyc
