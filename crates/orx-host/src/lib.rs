@@ -1,18 +1,17 @@
-// Host processes inherit the host environment and the recorded run environment.
-#![allow(clippy::disallowed_methods)]
 #![cfg(unix)]
 
 mod awake;
-pub mod exec;
-pub mod legacy;
-pub mod log;
-pub mod platform;
+mod exec;
+mod legacy;
+mod log;
+mod platform;
 mod rental;
-pub mod server;
-pub mod signals;
+mod server;
+mod signals;
 mod signals_rpc;
-pub mod wrapper;
+mod wrapper;
 
+use orx_host_proto::{CancelAck, CleanupAck, LaunchIntent, ProcessOutcome, RunState};
 use serde::{de::DeserializeOwned, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
@@ -23,7 +22,58 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 
-/// fcntl ownership is per process, so run mutations also need thread exclusion.
+pub fn serve(root: &str) -> io::Result<()> {
+    legacy::directory(root).and_then(|root| server::serve(root, std::env::current_exe()?))
+}
+
+pub fn wrap(dir: &Path, keep_awake: bool) -> io::Result<()> {
+    wrapper::wrap(dir, keep_awake)
+}
+
+pub struct RunDir(PathBuf);
+
+impl RunDir {
+    pub fn open(dir: &Path) -> Self {
+        Self(dir.to_path_buf())
+    }
+
+    pub fn launch_intent(&self) -> io::Result<LaunchIntent> {
+        read_json(&self.0.join("launch.json"))
+    }
+
+    pub fn publish_intent(&self, intent: &LaunchIntent) -> io::Result<()> {
+        publish(&self.0.join("launch.json"), intent)
+    }
+
+    pub fn publish_run_sh(&self, payload: &[u8]) -> io::Result<()> {
+        publish_bytes(&self.0.join("run.sh"), payload)
+    }
+
+    pub fn state(&self) -> io::Result<RunState> {
+        wrapper::state(&self.0)
+    }
+
+    pub fn started_at(&self) -> Option<i64> {
+        wrapper::started_at(&self.0)
+    }
+
+    pub fn cancel(&self) -> io::Result<CancelAck> {
+        wrapper::cancel(&self.0)
+    }
+
+    pub fn clean_up(&self) -> io::Result<CleanupAck> {
+        wrapper::cleanup(&self.0)
+    }
+
+    pub fn cleanup_result(&self) -> io::Result<Option<ProcessOutcome>> {
+        wrapper::cleanup_result(&self.0)
+    }
+
+    pub fn has_live_processes(&self) -> io::Result<bool> {
+        wrapper::has_live_processes(&self.0)
+    }
+}
+
 pub(crate) fn run_mutex(dir: &Path) -> io::Result<Arc<Mutex<()>>> {
     static RUNS: OnceLock<Mutex<HashMap<PathBuf, Weak<Mutex<()>>>>> = OnceLock::new();
     let dir = fs::canonicalize(dir)?;
@@ -45,23 +95,22 @@ pub fn sha(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
 
-pub fn nonce() -> io::Result<String> {
+pub(crate) fn nonce() -> io::Result<String> {
     let mut bytes = [0; 16];
     File::open("/dev/urandom")?.read_exact(&mut bytes)?;
     Ok(sha(&bytes))
 }
 
-pub fn read_json<T: DeserializeOwned>(path: &Path) -> io::Result<T> {
+pub(crate) fn read_json<T: DeserializeOwned>(path: &Path) -> io::Result<T> {
     serde_json::from_slice(&fs::read(path)?)
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
 }
 
-/// Rename publishes only complete, synced receipts, including on shared filesystems.
-pub fn publish(path: &Path, value: &impl Serialize) -> io::Result<()> {
+pub(crate) fn publish(path: &Path, value: &impl Serialize) -> io::Result<()> {
     publish_bytes(path, &serde_json::to_vec(value)?)
 }
 
-pub fn publish_bytes(path: &Path, bytes: &[u8]) -> io::Result<()> {
+pub(crate) fn publish_bytes(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let temporary = path.with_extension(format!("tmp-{}", nonce()?));
     let result = (|| {
         let mut file = OpenOptions::new()
@@ -83,7 +132,7 @@ pub fn publish_bytes(path: &Path, bytes: &[u8]) -> io::Result<()> {
     result
 }
 
-pub fn lock(path: &Path) -> io::Result<Option<File>> {
+pub(crate) fn lock(path: &Path) -> io::Result<Option<File>> {
     let file = OpenOptions::new()
         .read(true)
         .write(true)
@@ -91,9 +140,12 @@ pub fn lock(path: &Path) -> io::Result<Option<File>> {
         .truncate(false)
         .mode(0o600)
         .open(path)?;
+    // SAFETY: `flock` is a plain C struct for which all-zero bytes are valid.
     let mut lock = unsafe { std::mem::zeroed::<libc::flock>() };
     lock.l_type = libc::F_WRLCK as _;
     lock.l_whence = libc::SEEK_SET as _;
+    // SAFETY: `file` keeps the descriptor open for the call, and F_SETLK reads the initialized
+    // `lock`, which outlives it.
     if unsafe { libc::fcntl(file.as_raw_fd(), libc::F_SETLK, &lock) } == -1 {
         let error = io::Error::last_os_error();
         if matches!(error.raw_os_error(), Some(libc::EACCES | libc::EAGAIN)) {
@@ -104,55 +156,10 @@ pub fn lock(path: &Path) -> io::Result<Option<File>> {
     Ok(Some(file))
 }
 
-pub fn run_dir(root: &Path, run: &str) -> io::Result<PathBuf> {
+pub(crate) fn run_dir(root: &Path, run: &str) -> io::Result<PathBuf> {
     signals::validate_run(run)?;
     Ok(root.join("runs").join(run))
 }
 
-pub fn crash_point(name: &str) {
-    #[cfg(all(feature = "test-hooks", debug_assertions))]
-    if std::env::var("ORX_TEST_CRASH_AT").as_deref() == Ok(name) {
-        std::process::abort();
-    }
-    let _ = name;
-}
-
-/// Holds a request back, to show what a slow host does to the requests behind it.
-pub fn slow_request() {
-    #[cfg(all(feature = "test-hooks", debug_assertions))]
-    if let Some(millis) = std::env::var("ORX_TEST_SLOW_RPC")
-        .ok()
-        .and_then(|millis| millis.parse().ok())
-    {
-        std::thread::sleep(std::time::Duration::from_millis(millis));
-    }
-}
-
-/// Whether to pin sources as if they were on another filesystem, one step per request.
-pub(crate) fn cross_device() -> bool {
-    cfg!(all(feature = "test-hooks", debug_assertions))
-        && std::env::var("ORX_TEST_CROSS_DEVICE").as_deref() == Ok("1")
-}
-
 pub(crate) const TERM_GRACE: std::time::Duration = std::time::Duration::from_secs(10);
 pub(crate) const HOOK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
-
-pub(crate) fn stop_duration(production: std::time::Duration) -> std::time::Duration {
-    #[cfg(all(feature = "test-hooks", debug_assertions))]
-    if std::env::var("ORX_TEST_FAST_STOPS").as_deref() == Ok("1") {
-        return production.min(std::time::Duration::from_millis(100));
-    }
-    production
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::time::Duration;
-
-    #[test]
-    fn production_stop_durations_are_not_shortened_by_default() {
-        assert_eq!(stop_duration(TERM_GRACE), Duration::from_secs(10));
-        assert_eq!(stop_duration(HOOK_TIMEOUT), Duration::from_secs(30));
-    }
-}

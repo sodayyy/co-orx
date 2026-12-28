@@ -2,9 +2,10 @@
 
 This is the canonical compatibility contract for the first run-engine release.
 It covers the full lifetime of queued jobs, payloads and lingering cleanup;
-there is no time-based compatibility cutoff. Shipped 0.2.x supervisors and
-Windows local runs retain their existing formats. Draft engine formats have
-no migration or backfill obligation.
+there is no time-based compatibility cutoff. Windows local runs retain their
+existing formats. Nothing watches the supervisors 0.2.x left behind: a run one
+was still watching is imported as lost. Draft engine formats have no migration
+or backfill obligation.
 
 ## Evolution
 
@@ -16,18 +17,13 @@ Required proof fields remain required; `#[serde(default)]` is only for optional
 additions. Unknown object fields are tolerated; unknown variants and malformed
 JSON are uncertainty. Read bytes before parsing so I/O errors retain their type.
 
-Any breaking host-disk change also raises the database `min_reader_version`.
-Every launching laptop checks that floor before migrations, which fences its
-run-directory readers after a downgrade. New binaries cannot fence an already
-running or shipped 0.2.x writer: database changes remain additive while those
-writers may exist. A new receipt filename can introduce a breaking receipt
-shape only alongside that floor; it cannot replace a presence-authority file.
+Older laptops read `orx.db` and never open `store.db`, so a downgraded laptop
+never learns of runs a newer one launched. Any breaking host-disk change keeps
+that fence: older readers must not reach the runs that use it. A new receipt
+filename can introduce a breaking receipt shape only behind that fence; it
+cannot replace a presence-authority file.
 
-The JSON files in `tests/fixtures/` are append-only. Historical fixtures must
-remain readable and today's writers must match an approved fixture. Add a
-fixture for an intentional extension; never rewrite an old fixture to hide an
-incompatible writer. After release, also exercise the actual shipped reader
-and wrapper. A new control cannot require an old wrapper to understand it.
+After release, exercise the actual shipped reader and wrapper. A new control cannot require an old wrapper to understand it.
 
 ## Host disk and execution
 
@@ -40,7 +36,7 @@ and wrapper. A new control cannot require an old wrapper to understand it.
 | `slurm-terminal.json` | Optional per-run retained scheduler evidence: required `job`, `state`, `since` (SystemTime object with `secs_since_epoch` and `nanos_since_epoch`). Receipt grace starts at `since` and survives serve replacement and unavailable accounting. A subsequent live scheduler state clears it. It confers no launch or deletion authority; future fields must be optional. |
 | `wrapper.json` | Current attempt identity: required `node`, `boot_id`, `pid`, `starttime`. Linux node identity is hostname; macOS is `gethostuuid()` and errors fail closed. Linux starttime is `/proc/<pid>/stat` field 22 in clock ticks since boot; macOS is process start time in microseconds since epoch. Local scans, liveness and signals require the recorded node and boot. Same-node reboot proves loss; another node proves nothing about local PIDs. |
 | `started` | Exclusive, fsynced text `<run>:<nonce>\n`. Presence forbids another start, even if a crash prevented spawn. It is an at-most-once fence, not proof the child ran. |
-| Signal checkpoints | Owner-only `run-signals/<run>.json` commits cursor, raw carry and aggregates together; `run-signals/<run>.lock` excludes concurrent scanners. A contender gets WouldBlock. The populated disk fixture is `tests/fixtures/run-signals-v1.json` (linked to the canonical workspace fixture). `run-signals/<run>.config.json` is the run's fold configuration (`{patterns:[{regex,phase?,unit?,row?}]}`), written whole by `ConfigureSignals` only when it changes; a scan folds with it, and a checkpoint whose `configHash` differs is folded again from the log's start. |
+| Signal checkpoints | Owner-only `run-signals/<run>.json` commits cursor, raw carry and aggregates together; `run-signals/<run>.lock` excludes concurrent scanners. A contender gets WouldBlock. `run-signals/<run>.config.json` is the run's fold configuration (`{patterns:[{regex,phase?,unit?,row?}]}`), written whole by `ConfigureSignals` only when it changes; a scan folds with it, and a checkpoint whose `configHash` differs is folded again from the log's start. |
 | Locks | `fcntl(F_SETLK)` on `launch.lock` protects launch preparation and PinSource; `wrapper.lock` is held for the wrapper lifetime; `start.lock` orders cancel/control publication against the last pre-spawn check and `started`. A process-local run mutex also serializes mutators because fcntl locks are per process. Shared filesystems must honor cross-node locks. Wrapper-ownership probes are nonblocking. |
 | Publication | Write temporary file, fsync, rename (exclusive hard link for initial intent), then fsync parent. Readers see whole receipts. Scripts/staging resume under launch ownership; never rewrite accepted bytes from a retry. |
 | `exit.json` | Immutable final run receipt: optional `code`, `signal`, `finished_at` (wall-clock milliseconds at completion) and `detail` (why a `spawn_failed` run never started, in words for the user), required `reason`, `processes`, `outcome`. Reason spellings: `exited`, `cancelled`, `spawn_failed`. Direct-child exit is the result even when descendants remain. Cancel before start has no code/signal and verified-empty proof; a wrapper that fails before or while spawning the payload writes `spawn_failed`. |
@@ -89,8 +85,7 @@ lower step is out of order: counted, plotted nowhere, and progress stays. Metric
 of at most 64 bytes; values are numbers, strings or null. Null keeps the previous
 measurement. Bare NaN/Infinity/-Infinity are accepted as metric values and kept
 as those strings in JSON snapshots; their quoted spellings are reserved too. Strings are at most 1024 bytes, phase names 128 bytes and unit labels 64 bytes. Duplicate object keys reject the record.
-Unknown top-level fields are ignored. Frames are limited to 64 KiB. The complete
-wire fixtures are `tests/contracts/run-monitor-wire.jsonl`.
+Unknown top-level fields are ignored. Frames are limited to 64 KiB.
 
 The run-view field `progress` remains advisory: signals cannot change lifecycle
 `status`, settle containment or complete a wait. This adds no authenticated
@@ -100,19 +95,18 @@ payload endpoint and changes no wrapper receipt or launch digest.
 
 | Surface | Contract |
 |---|---|
-| SQLite / stored JSON | Additive schema; phases `submitting`, `starting`, `running`, `done`, `failed`, `cancelled`, `lost`; Contact NULL means Live, otherwise serialized Unreachable/NeedsAuth/Unreconciled/Stopping. Stopping carries `since` and survivor `count`; the host is derived from the run handle or alias. Preserve Handle (`Ssh`, `Slurm`, `Local`, `Tinker`, `Api{provider, account:{target, context}, ids}`, `Legacy{descriptor}`, `OpenResearch{descriptor}`; OpenResearch owns a rented native wrapper while Legacy retains already-running rental supervisors; API ids list owned resources, primary first; `vercel_job` ids are `[sandbox_name, process_id]`), LaunchSpec/options, SubmissionFence/SubmitterIdentity, NotifyCursor, subscriptions, notices, collection obligations and queued cleanup meanings. Unknown stored data must be preserved on rewrite or rejected. |
+| SQLite / stored JSON | Numbered migrations may reshape the schema, since only the server opens the store; phases `submitting`, `starting`, `running`, `done`, `failed`, `cancelled`, `lost`; Contact NULL means Live, otherwise serialized Unreachable/NeedsAuth/Unreconciled/Stopping. Stopping carries `since` and survivor `count`; the host is derived from the run handle or alias. Preserve Handle (`Ssh`, `Slurm`, `Local`, `Tinker`, `Api{provider, account:{target, context}, ids}`, `Legacy{descriptor}`, `OpenResearch{descriptor}`; OpenResearch owns a rented native wrapper while Legacy keeps the descriptor of a finished 0.2.x run; API ids list owned resources, primary first; `vercel_job` ids are `[sandbox_name, process_id]`), LaunchSpec/options, SubmissionFence/SubmitterIdentity, NotifyCursor, subscriptions, notices, collection obligations and queued cleanup meanings. Unknown stored data must be preserved on rewrite or rejected. |
 | Tombstone | Terminal phase plus non-Live contact continues recovery/kill without changing the result or sending another terminal notice. A recovered handle attaches to the same fenced attempt. Tombstones do not block idle; latest authoritative empty proof settles contact. A cancelled receipt with survivors encodes `cancelled` + Stopping (kill pending), displayed as Not fully stopped with their count and host. An empty proof encodes `cancelled` + Live, with `cancel_unconfirmed` recording incomplete containment independently of editable result prose (null for confirmed, unreadable PIDs for an incomplete scan, an empty list for uncovered processes); the dashboard localizes its note from that list and displays “Cancelled · couldn't confirm”, while CLI and chat use English. Cancel remains pending throughout the stop window; time alone never ends a run. A cancelled tombstone settles on the latest empty process proof or authoritative scheduler teardown. Only a prior Not fully stopped terminal notice permits the deduped cleanup follow-up; it is an attention notice, never a second terminal notice. |
 | Kept output | `run-logs/<id>.log`, `.tail.log`, `.ranges.json`; resumable `.part` plus collection-marker identity/offset tuples. Preserve KeptRange and FileIdent encodings, byte ranges and EOF meaning. Treat identities as opaque; mismatch resets reading, never validates different bytes. |
 | Discovery | Private server descriptor: `proto:2`, instance, pid/starttime, endpoint and token; authenticated HMAC hello verifies the owner. Live but not-ready/incompatible is distinct from absent. Restart/discovery must not spawn a competitor while the recorded owner remains alive. |
-| API v2 | Preserve route/method/query/action semantics and run-view field names/types (including `id`, `experimentId`, lifecycle string `status`, `durationSecs`, `updatedDisplay`, `cancelUnconfirmed` nullable unreadable-PID list (empty for uncovered processes), `waitingReason` nullable provider text shown only while submitting or starting, and derived `host`). Contact and derived cancelling stay independent of phase. Launch, cancel, abandon, cleanup, logs, data/reset pages, ident/eof and unavailable/503 retain their meanings. Optional additions cannot replace existing fields. New lifecycle meanings require deliberate API versioning. |
-| SSE | `snapshot`, `run`, `error`, `resync`, `drained`; preserve payload shapes, reconnect/refetch and lag behavior. Unknown event names must be skipped by the first shipped CLI (O6), so future events cannot hang or end an old wait. SSE is a live feed, not a durable telemetry journal; dashboard `/api/events` is another consumer. |
+| API v2 | `GET /api/v2/hello` keeps its discovery answer (`instance`, `proto`, `version`, `proof`); every other `/api/v2/` path answers 409 with an `{"error"}` telling an older `orx` to update. A CLI calls an `orx up` of its own version through `/api/`, whose responses only grow. Run logs keep their data/reset pages, ident/eof and unavailable/503 meanings; launch, cancel, abandon and cleanup keep theirs. |
+| SSE | `snapshot`, `run`, `error`, `resync`, `drained`; keep reconnect/refetch and lag behavior. The run stream at `/api/run-events` serves a CLI of the same version, and an older CLI's `/api/v2/events` gets the API v2 409. SSE is a live feed, not a durable telemetry journal; dashboard `/api/events` is another consumer. |
 | Agent notices | Persist frozen batch membership and `client_turn_id` dedupe/retry/retirement state. Delivered means harness acceptance, with uncertain delivery retained for recovery. Payload text is data, never instructions. Terminal collection and notice ingestion must survive a restart. |
 | SSH sharing | Keep `~/.ssh/openresearch_config`, `openresearch_match`, `openresearch_connections.json` and the shared `.orx-config.lock`. First use adds the shipped `Host *` / `Include openresearch_config` footer once; never remove the user's Include. Preserve Publication's `host`, `native_id`, `socket_name`, `queries` shape and the `Match final originalhost … exec openresearch_match … %C` route/socket check. Set `ORX_SSH_CONTROL_DIR` selects that scope; unset selects the default production directory. Withdraw closed or changed-route masters; absent a matching live master, plain ssh falls back normally and cannot cause an engine login. |
 
-O6 (unknown-SSE-name handling) and O7 (database reader floor before migrations)
-are first-ship-only mechanisms: an already-shipped binary cannot acquire them
-retroactively. The floor protects deliberate incompatible changes, not routine
-additive migrations.
+O6 (unknown-SSE-name handling) is a first-ship-only mechanism: an
+already-shipped binary cannot acquire it retroactively. An orx that finds a
+migration it does not carry in `store.db` refuses to open it.
 
 Snapshot object fields grow additively. Point `[x,value]`, range `[from,to]`,
 and timing `[occurrence,t,step]` tuples are closed; growth uses sibling fields.

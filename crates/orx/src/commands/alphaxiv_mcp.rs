@@ -1,0 +1,251 @@
+use std::time::Duration;
+
+use serde_json::{json, Value};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+pub use account::alphaxiv::{LIBRARY_READ_TOOLS, RESEARCH_TOOLS, WRITE_TOOLS};
+use system::error::{anyhow, Result};
+
+const SIGNED_OUT: &str = "alphaXiv is signed out on the computer running this chat, so library tools are unavailable. Research tools still work.";
+const FORWARDED_LAPSED: &str = "The alphaXiv sign-in the user's laptop shared with the computer running this chat has expired, so library tools are unavailable until the user reconnects to this computer from OpenResearch on their laptop. Research tools still work.";
+pub(crate) const INSTRUCTIONS: &str = "alphaXiv tools research papers and researchers. Library tools read the user's saved folders, notes and highlights and need alphaXiv sign-in on the computer running this chat, or on the laptop connected to it. Save papers or create folders only when requested. Want to read, Reading and Completed are folders, not exclusive states. Link papers as https://www.alphaxiv.org/abs/<arXiv id>.";
+
+const CALL_TIMEOUT: Duration = Duration::from_secs(240);
+/// Under Codex's 10 s default MCP startup timeout.
+const LIST_TIMEOUT: Duration = Duration::from_secs(8);
+
+pub async fn run() -> Result<()> {
+    let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel::<Value>();
+    let writer = tokio::spawn(async move {
+        let mut stdout = tokio::io::stdout();
+        while let Some(message) = receiver.recv().await {
+            let line = format!("{message}\n");
+            stdout.write_all(line.as_bytes()).await?;
+            stdout.flush().await?;
+        }
+        Ok::<_, std::io::Error>(())
+    });
+    let mut lines = BufReader::new(tokio::io::stdin()).lines();
+    while let Some(line) = lines.next_line().await? {
+        let Ok(message) = serde_json::from_str::<Value>(&line) else {
+            continue;
+        };
+        if message.get("id").is_none() {
+            continue;
+        }
+        let sender = sender.clone();
+        tokio::spawn(async move {
+            let reply = handle(message.clone()).await;
+            let list_stale = message["method"] == "tools/list" && !listing_is_complete(&reply);
+            let _ = sender.send(reply);
+            if !list_stale {
+                return;
+            }
+            let sender = sender.downgrade();
+            loop {
+                tokio::time::sleep(Duration::from_secs(30)).await;
+                if listing_is_complete(&handle(message.clone()).await) {
+                    if let Some(sender) = sender.upgrade() {
+                        let _ = sender.send(
+                            json!({"jsonrpc":"2.0", "method":"notifications/tools/list_changed"}),
+                        );
+                    }
+                    return;
+                }
+            }
+        });
+    }
+    drop(sender);
+    writer.await??;
+    Ok(())
+}
+
+fn listing_is_complete(reply: &Value) -> bool {
+    let Some(tools) = reply.pointer("/result/tools").and_then(Value::as_array) else {
+        return false;
+    };
+    !account::alphaxiv::signed_in()
+        || tools
+            .iter()
+            .any(|tool| LIBRARY_READ_TOOLS.contains(&tool["name"].as_str().unwrap_or("")))
+}
+
+fn allowed(name: &str, signed_in: bool) -> bool {
+    RESEARCH_TOOLS.contains(&name)
+        || signed_in && (LIBRARY_READ_TOOLS.contains(&name) || WRITE_TOOLS.contains(&name))
+}
+
+async fn handle(message: Value) -> Value {
+    let id = message["id"].clone();
+    let result = match message["method"].as_str() {
+        Some("initialize") => json!({
+            "protocolVersion": message["params"]["protocolVersion"],
+            "capabilities": {"tools": {"listChanged": true}},
+            "serverInfo": {"name": "alphaxiv", "version": env!("CARGO_PKG_VERSION")},
+            "instructions": INSTRUCTIONS,
+        }),
+        Some("ping") => json!({}),
+        Some(method @ ("tools/list" | "tools/call")) => {
+            let signed_in = account::alphaxiv::signed_in();
+            let listing = method == "tools/list";
+            let name = message["params"]["name"].as_str().unwrap_or("");
+            if !listing && !allowed(name, signed_in) {
+                let error = if allowed(name, true) {
+                    SIGNED_OUT
+                } else {
+                    "Not available in OpenResearch."
+                };
+                return tool_error(id, error);
+            }
+            let anonymous_ok = listing || RESEARCH_TOOLS.contains(&name);
+            let attempt = async {
+                match account::alphaxiv::forward_mcp(&message, signed_in).await {
+                    Err(error)
+                        if signed_in
+                            && anonymous_ok
+                            && error.is::<account::alphaxiv::NotConnected>() =>
+                    {
+                        (false, account::alphaxiv::forward_mcp(&message, false).await)
+                    }
+                    reply => (signed_in, reply),
+                }
+            };
+            let timeout = if listing { LIST_TIMEOUT } else { CALL_TIMEOUT };
+            let (signed_in, reply) = tokio::time::timeout(timeout, attempt)
+                .await
+                .unwrap_or_else(|_| (signed_in, Err(anyhow!("The request timed out. Try again."))));
+            match reply {
+                Ok(mut reply) => {
+                    if let Some(tools) = reply
+                        .pointer_mut("/result/tools")
+                        .and_then(Value::as_array_mut)
+                    {
+                        tools
+                            .retain(|tool| allowed(tool["name"].as_str().unwrap_or(""), signed_in));
+                    }
+                    return reply;
+                }
+                Err(error) => {
+                    let error = match error.downcast_ref::<account::alphaxiv::NotConnected>() {
+                        Some(account::alphaxiv::NotConnected::SignedOut) => SIGNED_OUT.to_owned(),
+                        Some(account::alphaxiv::NotConnected::ForwardedLapsed) => {
+                            FORWARDED_LAPSED.to_owned()
+                        }
+                        None => format!("alphaXiv tools are unavailable: {error}"),
+                    };
+                    eprintln!("{error}");
+                    if listing {
+                        return json!({"jsonrpc":"2.0", "id":id, "error":{"code":-32603,"message":error}});
+                    }
+                    return tool_error(id, &error);
+                }
+            }
+        }
+        _ => {
+            return json!({"jsonrpc":"2.0", "id":id, "error":{"code":-32601,"message":"method not found"}})
+        }
+    };
+    json!({"jsonrpc":"2.0", "id":id, "result":result})
+}
+
+pub async fn print_tools(name: Option<String>) -> Result<()> {
+    let reply = handle(json!({"jsonrpc":"2.0", "id":1, "method":"tools/list"})).await;
+    if let Some(error) = reply.pointer("/error/message").and_then(Value::as_str) {
+        return Err(anyhow!("{error}"));
+    }
+    let tools = reply
+        .pointer("/result/tools")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+
+    let Some(name) = name else {
+        for tool in &tools {
+            let description = tool["description"].as_str().unwrap_or("");
+            let summary = description
+                .split_once(". ")
+                .map_or(description, |(first, _)| first);
+            let required: Vec<&str> = tool
+                .pointer("/inputSchema/required")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .collect();
+            let signature = format!(
+                "{}({})",
+                tool["name"].as_str().unwrap_or(""),
+                required.join(", ")
+            );
+            println!("{signature}: {}", summary.trim_end_matches('.'));
+        }
+        println!("\nRequired arguments are in parentheses. `orx alphaxiv tools <name>` shows all of a tool's arguments; `orx alphaxiv call <name> '<json>'` runs it.");
+        return Ok(());
+    };
+
+    let tool = tools
+        .iter()
+        .find(|tool| tool["name"] == name.as_str())
+        .ok_or_else(|| {
+            if !allowed(&name, true) {
+                unknown_tool(&name)
+            } else if account::alphaxiv::signed_in() {
+                anyhow!("{FORWARDED_LAPSED}")
+            } else {
+                anyhow!("{SIGNED_OUT}")
+            }
+        })?;
+    println!("{}\n", tool["description"].as_str().unwrap_or("").trim());
+    println!("Arguments (JSON Schema):");
+    println!("{}", serde_json::to_string_pretty(&tool["inputSchema"])?);
+    Ok(())
+}
+
+pub async fn call(name: &str, arguments: Option<String>) -> Result<()> {
+    if !allowed(name, true) {
+        return Err(unknown_tool(name));
+    }
+    let text = match arguments.as_deref() {
+        Some("-") => std::io::read_to_string(std::io::stdin())?,
+        Some(text) => text.to_owned(),
+        None => "{}".to_owned(),
+    };
+    let arguments: Value = serde_json::from_str(&text).map_err(|error| {
+        anyhow!("The arguments for {name} are not valid JSON ({error}); `orx alphaxiv tools {name}` lists its fields.")
+    })?;
+    if !arguments.is_object() {
+        return Err(anyhow!("The arguments for {name} must be a JSON object, such as '{{\"query\": \"…\"}}'; `orx alphaxiv tools {name}` lists its fields."));
+    }
+
+    let request = json!({"jsonrpc":"2.0", "id":1, "method":"tools/call", "params":{"name":name, "arguments":arguments}});
+    let reply = handle(request).await;
+    if let Some(error) = reply.pointer("/error/message").and_then(Value::as_str) {
+        return Err(anyhow!("{error}"));
+    }
+    let text = reply
+        .pointer("/result/content")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|part| part["text"].as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    if reply.pointer("/result/isError") == Some(&json!(true)) {
+        let hint = if text.contains("Invalid arguments") {
+            format!("\n`orx alphaxiv tools {name}` lists its arguments.")
+        } else {
+            String::new()
+        };
+        return Err(anyhow!("{text}{hint}"));
+    }
+    println!("{text}");
+    Ok(())
+}
+
+fn unknown_tool(name: &str) -> anyhow::Error {
+    anyhow!("alphaXiv has no tool `{name}` in OpenResearch; `orx alphaxiv tools` lists them.")
+}
+
+fn tool_error(id: Value, text: &str) -> Value {
+    json!({"jsonrpc":"2.0", "id":id, "result":{"isError":true,"content":[{"type":"text","text":text}]}})
+}
