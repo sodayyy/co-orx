@@ -43,9 +43,11 @@ DEFAULT_REGISTRY = REGISTRY_DIR / "solvers_registry.json"
 ENGINE_ROOT = REGISTRY_DIR.parent
 BOXPACK_DIR = Path(os.environ.get("CO_ORX_BOXPACK_DIR", str(Path.home() / "co-side-refs" / "boxpack-harness")))
 PACKINGSOLVER_BUILD = Path(os.environ.get("CO_ORX_PACKINGSOLVER_BUILD", str(Path.home() / "co-side-refs" / "packingsolver" / "build")))
-for _p in (ENGINE_ROOT / "verifier", ENGINE_ROOT / "adapters", BOXPACK_DIR):
+for _p in (ENGINE_ROOT / "core", ENGINE_ROOT / "verifier", ENGINE_ROOT / "adapters", BOXPACK_DIR):
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
+
+from pareto import filter_non_dominated_2d  # noqa: E402
 
 def expand_placeholders(val: str) -> str:
     return (
@@ -812,15 +814,11 @@ def compute_pareto_frontier(verified_runs: list[dict[str, Any]]) -> list[dict[st
             if r["solve_wall_ms"] < by_point[pt]["best_solve_ms"]:
                 by_point[pt]["best_solve_ms"] = r["solve_wall_ms"]
 
-    # Non-dominated filtering: A dominates B iff N_A <= N_B and C_A <= C_B and strictly better on >=1
-    pts = sorted(by_point.keys(), key=lambda x: (x[0], x[1]))
-    frontier: list[dict[str, Any]] = []
-    best_c_so_far: Fraction | None = None
-    for n_val, c_val in pts:
-        if best_c_so_far is None or c_val < best_c_so_far:
-            frontier.append(by_point[(n_val, c_val)])
-            best_c_so_far = c_val
-    return frontier
+    # Non-dominated filtering via shared single-source exact Pareto core
+    return filter_non_dominated_2d(
+        by_point.values(),
+        key_fn=lambda entry: (int(entry["N"]), Fraction(entry["C_exact"])),
+    )
 
 
 def append_ledger(ledger_path: Path | None, row: dict[str, Any]) -> None:

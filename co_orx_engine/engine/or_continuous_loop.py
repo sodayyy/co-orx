@@ -62,8 +62,13 @@ BOXPACK_REFS = Path(os.environ.get("CO_ORX_BOXPACK_DIR", str(Path.home() / "co-s
 ORX_BIN_DEFAULT = Path(os.environ.get("CO_ORX_BIN", shutil.which("orx") or str(Path.home() / "co-orx-target" / "debug" / "orx")))
 LEAN_BASE_DEFAULT = Path(os.environ.get("CO_ORX_LEAN_BASE", str(Path.home() / "co-lean-env" / "mathlib_verify")))
 SIDE_THEOREMS_PATH = ENGINE_ROOT / "formal" / "SideTheorems.lean"
+SIDE_THEOREMS_CHALLENGE_PATH = ENGINE_ROOT / "formal" / "SideTheoremsChallenge.lean"
 PARAMETRIC_LEAN_PATH = BOXPACK_REFS / "lean" / "Parametric.lean"
 VERIFIER_PATH = VERIFIER_DIR / "exact_verifier.py"
+
+if str(ENGINE_ROOT / "core") not in sys.path:
+    sys.path.insert(0, str(ENGINE_ROOT / "core"))
+from pareto import filter_non_dominated_2d  # noqa: E402
 
 sys.path.insert(0, str(VERIFIER_DIR))
 sys.path.insert(0, str(ADAPTERS_DIR))
@@ -344,29 +349,22 @@ class ExactParetoFrontier:
         )
 
     def try_add(self, pt: VerifiedPoint, *, verified: bool) -> bool:
-        """Admit a point ONLY if independently verified and non-dominated."""
+        """Admit a point ONLY if independently verified and non-dominated (via shared core/pareto.py)."""
         if not verified:
             self.rejected_unverified += 1
             return False
-        # Reject if dominated by or identical-objective to an existing front point
-        for existing in self.points:
-            if self.dominates(existing, pt):
-                self.dominated_discarded += 1
-                return False
-            if existing.n_trucks == pt.n_trucks and existing.c_exact == pt.c_exact:
-                self.dominated_discarded += 1
-                return False
-        # Remove existing points dominated by `pt`
-        kept = []
-        for existing in self.points:
-            if self.dominates(pt, existing):
-                self.dominated_discarded += 1
-            else:
-                kept.append(existing)
-        kept.append(pt)
-        kept.sort(key=lambda p: (p.n_trucks, p.c_exact))
-        self.points = kept
-        return True
+        if any(p.n_trucks == pt.n_trucks and p.c_exact == pt.c_exact for p in self.points):
+            self.dominated_discarded += 1
+            return False
+        prev_len = len(self.points)
+        new_front = filter_non_dominated_2d(
+            [*self.points, pt],
+            key_fn=lambda p: (p.n_trucks, p.c_exact),
+        )
+        admitted = any(p is pt for p in new_front)
+        self.dominated_discarded += (prev_len + 1) - len(new_front)
+        self.points = new_front
+        return admitted
 
     def hypervolume(self) -> tuple[Fraction, float]:
         """Exact 2D hypervolume dominated by the Pareto front w.r.t. `(ref_n, ref_c)`."""
@@ -590,17 +588,30 @@ class ORDomainAdapter(abc.ABC):
 
 
 # =============================================================================
-# 2. TRUSTED LEAN 4 KERNEL GATE (REAL `orx lean check` INSIDE `bwrap`)
+# 2. TRUSTED LEAN 4 KERNEL GATE (PALOMAR DUAL-LAYER `orx lean compare` IN `bwrap`)
 # =============================================================================
 
 
-REQUIRED_LEAN_THEOREMS = [
-    "CoOrx.SideTheorems.transferLB",
-    "CoOrx.SideTheorems.homogeneous_linear_fee_preserves_min",
-    "CoOrx.SideTheorems.heterogeneous_fee_lb_sound",
-    "CoOrx.SideTheorems.chain_pressure_relax_and_refute",
-    "CoOrx.SideTheorems.truck_count_pruning_sound",
+REQUIRED_LEAN_CLAIMS = [
+    ("CoOrx.SideTheoremsChallenge.Claim_transferLB", "CoOrx.SideTheorems.transferLB"),
+    (
+        "CoOrx.SideTheoremsChallenge.Claim_homogeneous_linear_fee_preserves_min",
+        "CoOrx.SideTheorems.homogeneous_linear_fee_preserves_min",
+    ),
+    (
+        "CoOrx.SideTheoremsChallenge.Claim_heterogeneous_fee_lb_sound",
+        "CoOrx.SideTheorems.heterogeneous_fee_lb_sound",
+    ),
+    (
+        "CoOrx.SideTheoremsChallenge.Claim_chain_pressure_relax_and_refute",
+        "CoOrx.SideTheorems.chain_pressure_relax_and_refute",
+    ),
+    (
+        "CoOrx.SideTheoremsChallenge.Claim_truck_count_pruning_sound",
+        "CoOrx.SideTheorems.truck_count_pruning_sound",
+    ),
 ]
+REQUIRED_LEAN_THEOREMS = [proof for _, proof in REQUIRED_LEAN_CLAIMS]
 
 
 def run_real_lean_gate(
@@ -612,48 +623,50 @@ def run_real_lean_gate(
     lean_base: Path = LEAN_BASE_DEFAULT,
     skip_lean: bool = False,
 ) -> dict[str, Any]:
-    """Invoke compiled `orx lean check` inside `bwrap` RO-mount to verify `SideTheorems.lean`.
+    """Invoke compiled `orx lean compare` (AuditDriver || KernelAudit in split-RO `bwrap`).
 
-    Fail-closed: if `skip_lean=True` or `orx lean check` returns non-zero or any required
-    theorem is missing/polluted, returns `ok=False` and DISABLES all Lean early-stops!
+    Fail-closed: if `skip_lean=True` or `orx lean compare` returns non-zero or `kernel_ok` is
+    not True or any claim fails, returns `ok=False` and DISABLES all Lean early-stops!
     """
-    receipt_path = out_dir / "lean_receipt.json"
     if skip_lean:
         return {
             "ok": False,
+            "kernel_ok": False,
             "isolation": "disabled",
             "wall_ms": 0.0,
             "theorems_audited": {},
             "violations": ["lean_gate_disabled_by_flag"],
         }
 
-    # Copy Parametric.lean as BoxpackParametric.lean (expected import name in SideTheorems.lean)
+    # Copy Parametric.lean as BoxpackParametric.lean (expected import name)
     lean_work = out_dir / "lean_inputs"
     lean_work.mkdir(parents=True, exist_ok=True)
     dep_copy = lean_work / "BoxpackParametric.lean"
     dep_copy.write_bytes(PARAMETRIC_LEAN_PATH.read_bytes())
-    dep_sha = sha256_file(dep_copy)
+    challenge_sha = sha256_file(SIDE_THEOREMS_CHALLENGE_PATH)
+    dep_cache_dir = Path(os.environ.get("CO_ORX_DEP_CACHE_DIR", str(out_dir / "lean_dep_cache")))
 
     cmd = [
         str(orx_bin),
         "lean",
-        "check",
+        "compare",
+        "--challenge",
+        str(SIDE_THEOREMS_CHALLENGE_PATH),
+        "--challenge-sha256",
+        challenge_sha,
+        "--solution",
         str(SIDE_THEOREMS_PATH),
         "--base",
         str(lean_base),
         "--dep",
         str(dep_copy),
-        "--spec",
-        str(dep_copy),
-        "--spec-sha256",
-        dep_sha,
-        "--receipt-out",
-        str(receipt_path),
+        "--dep-cache-dir",
+        str(dep_cache_dir),
+        "--json",
     ]
-    for thm in REQUIRED_LEAN_THEOREMS:
-        cmd.extend(["--require-theorem", thm])
+    for claim, proof in REQUIRED_LEAN_CLAIMS:
+        cmd.extend(["--claim", f"{claim}={proof}"])
 
-    # Ensure ~/.elan/bin is on PATH even in non-login `wsl -- python3` invocations (no bash -lc)
     env = os.environ.copy()
     elan_bin = Path.home() / ".elan" / "bin"
     if elan_bin.is_dir():
@@ -667,7 +680,7 @@ def run_real_lean_gate(
         cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env, start_new_session=True
     )
     try:
-        stdout_s, stderr_s = proc.communicate(timeout=60)
+        stdout_s, stderr_s = proc.communicate(timeout=90)
         rc = proc.returncode
     except subprocess.TimeoutExpired:
         try:
@@ -682,24 +695,45 @@ def run_real_lean_gate(
 
     receipt: dict[str, Any] = {
         "ok": False,
+        "kernel_ok": False,
         "isolation": "unknown",
         "wall_ms": round(wall_ms, 2),
         "returncode": rc,
         "theorems_audited": {},
         "violations": [],
     }
-    if receipt_path.exists():
-        receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
-        receipt["returncode"] = rc
-        receipt["wall_ms_outer"] = round(wall_ms, 2)
+    # Parse JSON receipt from stdout (skipping leading ::orx:: signal line)
+    json_lines = []
+    started = False
+    for line in stdout_s.splitlines():
+        if not started and line.lstrip().startswith("{"):
+            started = True
+        if started:
+            json_lines.append(line)
+    if json_lines:
+        try:
+            parsed = json.loads("\n".join(json_lines))
+            receipt.update(parsed)
+            receipt["returncode"] = rc
+            receipt["wall_ms_outer"] = round(wall_ms, 2)
+            # Map claims_verified -> theorems_audited for downstream compatibility
+            claims_map = parsed.get("claims_verified", {})
+            receipt["theorems_audited"] = {
+                proof: claims_map[claim]
+                for claim, proof in REQUIRED_LEAN_CLAIMS
+                if claim in claims_map
+            }
+        except json.JSONDecodeError as exc:
+            receipt["violations"].append(f"invalid_json_receipt: {exc}")
     else:
         receipt["violations"].append(f"missing_receipt: rc={rc} stderr={stderr_s.strip()[:240]}")
 
     ok = (
         rc == 0
         and receipt.get("ok") is True
-        and receipt.get("isolation") == "bwrap-ro-root"
-        and all(thm in receipt.get("theorems_audited", {}) for thm in REQUIRED_LEAN_THEOREMS)
+        and receipt.get("kernel_ok") is True
+        and receipt.get("isolation") == "bwrap-split-ro"
+        and all(claim in receipt.get("claims_verified", {}) for claim, _ in REQUIRED_LEAN_CLAIMS)
         and len(receipt.get("violations", [])) == 0
     )
     receipt["ok"] = ok
@@ -708,14 +742,14 @@ def run_real_lean_gate(
         strategy="reuse",
         rule_id="LEAN_KERNEL_GATE",
         phase="lean",
-        solver_id="orx-lean-bwrap",
+        solver_id="orx-lean-compare-bwrap",
         start_ms=start_epoch,
         end_ms=end_epoch,
         wall_ms=wall_ms,
         status="ok" if ok else "fail",
         verified=ok,
         violation_count=len(receipt.get("violations", [])),
-        note=f"theorems={len(receipt.get('theorems_audited', {}))} isolation={receipt.get('isolation')}",
+        note=f"claims={len(receipt.get('claims_verified', {}))} kernel_ok={receipt.get('kernel_ok')} isolation={receipt.get('isolation')}",
     )
     return receipt
 

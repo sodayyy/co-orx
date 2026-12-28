@@ -6,11 +6,13 @@ Pure Python standard-library Operations Research engine paired with the native R
 
 | Path | Responsibility |
 | :--- | :--- |
+| `core/pareto.py` | Single source of truth for exact rational 2D `(N, C)` non-dominated Pareto filtering shared by router and continuous loop. |
 | `verifier/exact_verifier.py` | Independent exact integer + `Fraction` L0–L4 verifier (`chain_area_v1`, parameterized `delta`, paper §3.1.2 `r=1..6`, structured `violation_witness`, exact `(N, C)`). |
+| `repair/symmetry_repair.py` | Lean-certified zero-repack spatial symmetry repair operators (X-reflection & equal-footprint vertical column swaps for paper parameters `rho` and `kappa`). |
 | `adapters/` | Portable solver adapters (`internal_solver_adapter.py`, `mixed_blocks_adapter.py`, `packingsolver_adapter.py`) reading `$CO_ORX_SPEC` and writing `$CO_ORX_CANDIDATE_OUT`. |
 | `registry/` | Capability-matrix portfolio router (`portfolio_router.py` with C1→C2 escalation, `>=40%` freeze gate, `truck_id==0` guard), portable `solvers_registry.json` (`{ENGINE_ROOT}` / `{BOXPACK_DIR}` / `{PACKINGSOLVER_BUILD}` placeholders + SHA-256 locks), manifest schema & TOML example. |
-| `engine/or_continuous_loop.py` | Budgeted continuous rule-adaptation loop (`RuleDiffAnalyzer`, `ExactParetoFrontier`, `BudgetTracker`, JSONL ledger, `::orx::` signal emitter). |
-| `formal/` | Guarded Lean 4 certificate generator (`auto_cert_gen.py`) and verified Lean 4 theorems (`SideTheorems.lean`, `SymmetryChallenge.lean`, `SymmetrySolution.lean`). |
+| `engine/or_continuous_loop.py` | Budgeted continuous rule-adaptation loop (`RuleDiffAnalyzer`, `ExactParetoFrontier`, `BudgetTracker`, dual-layer `orx lean compare` gate, JSONL ledger, `::orx::` signal emitter). |
+| `formal/` | Guarded Lean 4 certificate generator (`auto_cert_gen.py`) and Palomar Challenge/Solution theorems (`SideTheoremsChallenge.lean`, `SideTheorems.lean`, `SymmetryChallenge.lean`, `SymmetrySolution.lean`). |
 
 ## Canonical Host-Pinned Environment Contract
 
